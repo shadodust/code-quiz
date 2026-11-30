@@ -1,0 +1,49 @@
+rules_version = '2';
+// 코드 퀴즈 보안 규칙
+// 아래 두 곳의 ADMIN_UID 를 '내 고유 번호(UID)'로 바꾼 뒤 Firestore > 규칙 탭에 붙여 넣고 [게시]를 누르세요.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && request.auth.uid == 'ADMIN_UID'; }
+    function banDoc() { return /databases/$(database)/documents/meta/ban; }
+    function notBanned() {
+      return !exists(banDoc()) || !(request.auth.uid in get(banDoc()).data.map);
+    }
+
+    // 시나리오(퀴즈): 누구나 읽기, 로그인한 화신이 만들기, 만든 사람·관리자만 수정/삭제
+    match /quizzes/{code} {
+      allow read: if true;
+      allow create: if signedIn() && notBanned() && request.resource.data.owner == request.auth.uid;
+      allow update, delete: if isAdmin() || (signedIn() && resource.data.owner == request.auth.uid);
+
+      match /img/{id} {
+        allow read: if true;
+        allow write: if isAdmin() || (signedIn() &&
+          get(/databases/$(database)/documents/quizzes/$(code)).data.owner == request.auth.uid);
+      }
+      // 점수판: 누구나 읽기, 자기 기록만 쓰기, 관리자는 삭제 가능
+      match /results/{uid} {
+        allow read: if true;
+        allow write: if isAdmin() || (signedIn() && request.auth.uid == uid && notBanned());
+      }
+    }
+
+    // 공개 화신 정보(이름·코인·빛깔·배후성)
+    match /players/{uid} {
+      allow read: if true;
+      allow write: if isAdmin() || (signedIn() && request.auth.uid == uid);
+    }
+
+    // 공지·추방 목록·특별 칭호: 누구나 읽기, 관리자만 쓰기
+    match /meta/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // 개인 기록·프로필: 본인과 관리자만
+    match /data/users/{uid}/{docId} {
+      allow read, write: if signedIn() && (request.auth.uid == uid || isAdmin());
+    }
+  }
+}
